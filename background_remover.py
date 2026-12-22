@@ -333,6 +333,11 @@ def open_photo(path):
             im.seek(0)
         im.load()
         im = ImageOps.exif_transpose(im)
+    if im.mode in ("I;16", "I;16B", "I;16L", "I", "F"):
+        # 16-bit or 32-bit grayscale: scale down to 8-bit (a plain convert would clip it to white).
+        div = 256 if im.mode.startswith("I;16") else 1
+        info, im = im.info, im.convert("I").point(lambda v: v / div).convert("L")
+        im.info = info
     return im, im.info.get("icc_profile") if im.mode != "CMYK" else None
 
 
