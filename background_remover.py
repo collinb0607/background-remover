@@ -496,6 +496,7 @@ class RemoverApp:
         self.missing = load_libraries()
         self.cancelled = False
         self.running = False
+        self.worker = None  # the thread working on a batch or a preview
         self.items = {}  # tree row id -> dict(path, info)
         self.sessions = {}  # model name -> loaded onnxruntime session (loading takes seconds)
         self.masks = {}  # (path, its date and size, model name) -> mask, so a previewed photo isn't redone
@@ -977,7 +978,8 @@ class RemoverApp:
         self.cancelled = False
         self._set_busy(True)
         # The model runs off the UI thread so the window stays responsive.
-        threading.Thread(target=fn, daemon=True).start()
+        self.worker = threading.Thread(target=fn, daemon=True)
+        self.worker.start()
 
     def _set_busy(self, busy):
         self.running = busy
@@ -1142,6 +1144,9 @@ class RemoverApp:
 
     def on_close(self):
         self.cancel()
+        self.root.withdraw()  # gone at once, while the worker removes its unfinished file
+        if self.worker:
+            self.worker.join(timeout=5)
         self.root.destroy()
 
 
