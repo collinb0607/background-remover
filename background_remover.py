@@ -291,35 +291,39 @@ def clean_edges(img, mask):
     """
     rgb = img.convert("RGB")
     small = (max(1, rgb.width // 4), max(1, rgb.height // 4))
-    alpha = np.asarray(mask, np.float32) / 255
+    mask_px = np.asarray(mask)
     alpha_s = np.asarray(mask.resize(small, Image.Resampling.BILINEAR), np.float32) / 255
-    h, w = alpha.shape
+    h, w = mask_px.shape
     tile, r, pad = 256, 6, 8
-    edge = (alpha > 0.002) & (alpha < 0.998)
-    tiles = [(y, x) for y in range(0, h, tile) for x in range(0, w, tile) if edge[y:y + tile, x:x + tile].any()]
+    edge = (mask_px > 0) & (mask_px < 255)
+    tiles = []  # where each goes, the same with padding, and its mask with its blur (used for all 3 colors)
+    for y in range(0, h, tile):
+        for x in range(0, w, tile):
+            if edge[y:y + tile, x:x + tile].any():
+                around = (slice(max(0, y - pad), min(h, y + tile + pad)), slice(max(0, x - pad), min(w, x + tile + pad)))
+                a = mask_px[around].astype(np.float32) / 255
+                tiles.append((y, x, around, a, _blur(a, r)))
     up = lambda a: np.asarray(Image.fromarray(a.astype(np.float32), "F").resize(rgb.size, Image.Resampling.BILINEAR))  # noqa: E731
+    ba_s = _blur(alpha_s, 22)
     channels = []
     for ch, ch_s in zip(rgb.split(), rgb.resize(small, Image.Resampling.BILINEAR).split()):
-        image = np.asarray(ch, np.float32) / 255
+        out = np.array(ch)  # stays 8-bit: only the edge tiles are worked out in floating point
         # Pass 1 (radius 90 px at full size = 22 px at quarter size).
         i_s = np.asarray(ch_s, np.float32) / 255
-        ba = _blur(alpha_s, 22)
-        f_s = _blur(i_s * alpha_s, 22) / (ba + 1e-5)
-        b_s = _blur(i_s * (1 - alpha_s), 22) / ((1 - ba) + 1e-5)
+        f_s = _blur(i_s * alpha_s, 22) / (ba_s + 1e-5)
+        b_s = _blur(i_s * (1 - alpha_s), 22) / ((1 - ba_s) + 1e-5)
         f_s = np.clip(f_s + alpha_s * (i_s - alpha_s * f_s - (1 - alpha_s) * b_s), 0, 1)
         fg, bg = up(f_s), up(b_s)
         # Pass 2 (radius 6 px), at full size, on the edge tiles only.
-        out = image.copy()
-        for y, x in tiles:
-            y0, x0, y1, x1 = max(0, y - pad), max(0, x - pad), min(h, y + tile + pad), min(w, x + tile + pad)
-            a, i_, f_, b_ = (arr[y0:y1, x0:x1] for arr in (alpha, image, fg, bg))
-            ba = _blur(a, r)
+        source = np.asarray(ch)  # (padding reads the original colors, not a finished neighbor)
+        for y, x, around, a, ba in tiles:
+            i_, f_, b_ = source[around].astype(np.float32) / 255, fg[around], bg[around]
             f = _blur(f_ * a, r) / (ba + 1e-5)
             b = _blur(b_ * (1 - a), r) / ((1 - ba) + 1e-5)
             f = np.clip(f + a * (i_ - a * f - (1 - a) * b), 0, 1)
-            ys, xs = y - y0, x - x0
-            out[y:y + tile, x:x + tile] = f[ys:ys + tile, xs:xs + tile]
-        channels.append(Image.fromarray((out * 255 + 0.5).astype(np.uint8), "L"))
+            ys, xs = y - around[0].start, x - around[1].start
+            out[y:y + tile, x:x + tile] = (f[ys:ys + tile, xs:xs + tile] * 255 + 0.5).astype(np.uint8)
+        channels.append(Image.fromarray(out, "L"))
     return Image.merge("RGB", channels)
 
 
