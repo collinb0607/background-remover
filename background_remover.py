@@ -484,7 +484,7 @@ class RemoverApp:
         self.running = False
         self.items = {}  # tree row id -> dict(path, info)
         self.sessions = {}  # model name -> loaded onnxruntime session (loading takes seconds)
-        self.masks = {}  # (path, model name) -> mask, so a previewed photo isn't redone
+        self.masks = {}  # (path, its date and size, model name) -> mask, so a previewed photo isn't redone
         self.ram = total_ram_gb()
         self.ui_queue = queue.Queue()
         self.probe_queue = queue.Queue()  # files waiting to be read, one background reader
@@ -1000,8 +1000,10 @@ class RemoverApp:
         return self.sessions[label]
 
     def _mask(self, label, path, img):
-        """The subject mask, reusing one already made for this photo and model."""
-        key = (os.path.normcase(os.path.abspath(path)), label)
+        """The subject mask, reusing one already made for this photo and model (unless the
+        file has changed since: then it's a different photo)."""
+        st = os.stat(path)
+        key = (os.path.normcase(os.path.abspath(path)), st.st_mtime_ns, st.st_size, label)
         if key not in self.masks:
             mask = subject_mask(self._session(label), MODELS[label], img)
             if len(self.masks) >= 4:  # masks of big photos add up
