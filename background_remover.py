@@ -479,6 +479,15 @@ def enable_drag_and_drop(root, on_drop, on_enter=None, on_leave=None):
 # --------------------------------------------------------------------------- #
 #  GUI
 # --------------------------------------------------------------------------- #
+def explain_model_error(e):
+    """The message for a model that couldn't be downloaded or loaded (not the photo's fault)."""
+    if isinstance(e, DownloadError):
+        return str(e)
+    if "urlopen" in repr(e) or "getaddrinfo" in str(e) or "timed out" in str(e):
+        return "Couldn't download the model. Check your internet connection and try again."
+    return f"Couldn't download or load the model: {explain_error(e)}"
+
+
 class RemoverApp:
     def __init__(self, root):
         self.root = root
@@ -1027,6 +1036,16 @@ class RemoverApp:
 
     def _preview_worker(self, iid, path, s):
         try:
+            self._session(s["model"])
+        except Cancelled:
+            self.ui(lambda: self._finish_early("Preview canceled."))
+            return
+        except Exception as e:
+            log_error(f"Model: {type(e).__name__}: {e}")
+            msg = explain_model_error(e)
+            self.ui(lambda: self._finish_early(msg, error=True))
+            return
+        try:
             self.ui(lambda: (self._set_row(iid, status="Previewing…"),
                              self.status.config(text=f"Making a preview of {os.path.basename(path)}…")))
             img, result, _, secs, _ = self._process(path, s)
@@ -1052,10 +1071,7 @@ class RemoverApp:
             return
         except Exception as e:
             log_error(f"Model: {type(e).__name__}: {e}")
-            msg = (str(e) if isinstance(e, DownloadError) else
-                   f"Couldn't download or load the model: {explain_error(e)}")
-            if "urlopen" in repr(e) or "getaddrinfo" in str(e) or "timed out" in str(e):
-                msg = "Couldn't download the model. Check your internet connection and try again."
+            msg = explain_model_error(e)
             self.ui(lambda: self._finish_early(msg, error=True))
             return
         for k, (iid, src, out) in enumerate(jobs):
